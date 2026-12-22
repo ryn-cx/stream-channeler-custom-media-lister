@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,27 +27,25 @@ func createMovieLibrary(t *testing.T, moviesFolder string) {
 }
 
 // TODO: Validate
-// readFileEntries returns the file entries of a JSON file the importer wrote.
-func readFileEntries(t *testing.T, jsonFile string) []importer.FileEntry {
+// readListedPaths returns the paths in a file list the lister wrote.
+func readListedPaths(t *testing.T, listFile string) []string {
 	t.Helper()
-	jsonText, readError := os.ReadFile(jsonFile)
+	listText, readError := os.ReadFile(listFile)
 	if readError != nil {
 		t.Fatal(readError)
 	}
-	return decodeFileEntries(t, string(jsonText))
+	return splitListedPaths(t, string(listText))
 }
 
 // TODO: Validate
-// decodeFileEntries returns the file entries of the importer's JSON.
-func decodeFileEntries(t *testing.T, jsonText string) []importer.FileEntry {
+// splitListedPaths returns the paths in the lister's output, which has one path on
+// each line and ends with a line break.
+func splitListedPaths(t *testing.T, listText string) []string {
 	t.Helper()
-	var importerJSON struct {
-		Files []importer.FileEntry `json:"files"`
+	if !strings.HasSuffix(listText, "\n") {
+		t.Fatalf("the list does not end with a line break: %q", listText)
 	}
-	if decodeError := json.Unmarshal([]byte(jsonText), &importerJSON); decodeError != nil {
-		t.Fatalf("%v in %q", decodeError, jsonText)
-	}
-	return importerJSON.Files
+	return strings.Split(strings.TrimSuffix(listText, "\n"), "\n")
 }
 
 // TODO: Validate
@@ -61,10 +58,30 @@ func runCommand(arguments []string, standardInputText string) (int, string, stri
 }
 
 // TODO: Validate
-// movieTitleEntry is the entry for the movie createMovieLibrary creates, with the given
-// path.
-func movieTitleEntry(path string) importer.FileEntry {
-	return importer.FileEntry{Path: path, Type: "movie", Title: "Movie Title", Year: 2009}
+// movieLibraryListedPaths returns the listed paths of the two video files
+// createMovieLibrary creates, with the prefix in front of each path relative to the
+// movies folder.
+func movieLibraryListedPaths(prefix string) []string {
+	return []string{prefix + "Movie Title (2009)/Movie Title (2009).mkv", prefix + "Movie Title (2009)/Teaser-trailer.mp4"}
+}
+
+// TODO: Validate
+// encodedMovieLibraryListedPaths returns the listed paths of the two video files
+// createMovieLibrary creates, URL encoded after the web address prefix.
+func encodedMovieLibraryListedPaths(webAddressPrefix string) []string {
+	return []string{
+		webAddressPrefix + "Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv",
+		webAddressPrefix + "Movie%20Title%20(2009)/Teaser-trailer.mp4",
+	}
+}
+
+// TODO: Validate
+// assertListedPaths fails the test when the listed paths differ from the expected ones.
+func assertListedPaths(t *testing.T, listedPaths []string, expectedListedPaths []string) {
+	t.Helper()
+	if !reflect.DeepEqual(listedPaths, expectedListedPaths) {
+		t.Errorf("listed paths = %q, want %q", listedPaths, expectedListedPaths)
+	}
 }
 
 // TODO: Validate
@@ -82,22 +99,18 @@ func TestAsksTheQuestionsAndUsesTheDefaultAnswers(t *testing.T) {
 	for _, expectedPrompt := range []string{
 		"Folder to scan [" + currentFolder + "]: ",
 		"Prefix (leave empty for none): ",
-		"Output JSON file [custom-media.json]: ",
+		"Output file [custom-media.txt]: ",
 	} {
 		if !strings.Contains(standardOutput, expectedPrompt) {
 			t.Errorf("the output does not ask %q:\n%s", expectedPrompt, standardOutput)
 		}
 	}
 	outputFile := filepath.Join(currentFolder, importer.DefaultOutputFileName)
-	fileEntries := readFileEntries(t, outputFile)
-	if !reflect.DeepEqual(fileEntries, []importer.FileEntry{movieTitleEntry("Movie Title (2009)/Movie Title (2009).mkv")}) {
-		t.Errorf("file entries = %+v", fileEntries)
-	}
+	assertListedPaths(t, readListedPaths(t, outputFile), movieLibraryListedPaths(""))
 	for _, expectedLine := range []string{
-		"Wrote 1 files to " + outputFile,
-		"Left out 2 files:",
+		"Wrote 2 files to " + outputFile,
+		"Left out 1 files:",
 		"  Movie Title (2009)/Movie Title (2009).en.srt: not a video file",
-		"  Movie Title (2009)/Teaser-trailer.mp4: an extra, such as a trailer",
 	} {
 		if !strings.Contains(standardOutput, expectedLine+"\n") {
 			t.Errorf("the output does not have %q:\n%s", expectedLine, standardOutput)
@@ -110,16 +123,12 @@ func TestUsesTypedAnswersAndURLEncodesAfterAWebAddressPrefix(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
 
-	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\nhttps://example.com/Movies/\n\nlist.json\n")
+	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\nhttps://example.com/Movies/\n\nlist.txt\n")
 
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
 	}
-	fileEntries := readFileEntries(t, filepath.Join(moviesFolder, "list.json"))
-	expectedFileEntries := []importer.FileEntry{movieTitleEntry("https://example.com/Movies/Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv")}
-	if !reflect.DeepEqual(fileEntries, expectedFileEntries) {
-		t.Errorf("file entries = %+v", fileEntries)
-	}
+	assertListedPaths(t, readListedPaths(t, filepath.Join(moviesFolder, "list.txt")), encodedMovieLibraryListedPaths("https://example.com/Movies/"))
 }
 
 // TODO: Validate
@@ -130,10 +139,8 @@ func TestDoesNotURLEncodeAfterALocalPrefix(t *testing.T) {
 
 		runCommand(nil, moviesFolder+"\n"+localPrefix+"\n\n\n")
 
-		fileEntries := readFileEntries(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
-		if expectedPath := localPrefix + "Movie Title (2009)/Movie Title (2009).mkv"; fileEntries[0].Path != expectedPath {
-			t.Errorf("%q: path = %q, want %q", localPrefix, fileEntries[0].Path, expectedPath)
-		}
+		listedPaths := readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
+		assertListedPaths(t, listedPaths, movieLibraryListedPaths(localPrefix))
 	}
 }
 
@@ -151,10 +158,8 @@ func TestAsksForTheTextThePrefixReplacesOnlyAfterAPrefix(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
 	}
-	fileEntries := readFileEntries(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
-	if expectedPath := "/srv/Movies/Movie Title (2009)/Movie Title (2009).mkv"; fileEntries[0].Path != expectedPath {
-		t.Errorf("path = %q, want %q", fileEntries[0].Path, expectedPath)
-	}
+	listedPaths := readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
+	assertListedPaths(t, listedPaths, movieLibraryListedPaths("/srv/Movies/"))
 	if _, noPrefixOutput, _ := runCommand(nil, moviesFolder+"\n\n\n"); strings.Contains(noPrefixOutput, "Text the prefix replaces") {
 		t.Errorf("it asked for the text the prefix replaces without a prefix:\n%s", noPrefixOutput)
 	}
@@ -174,23 +179,18 @@ func TestScanCommandReplacesThePathStartWithThePrefix(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardError)
 	}
-	expectedFileEntries := []importer.FileEntry{movieTitleEntry("https://example.com/Movies/Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv")}
-	if fileEntries := decodeFileEntries(t, standardOutput); !reflect.DeepEqual(fileEntries, expectedFileEntries) {
-		t.Errorf("file entries = %+v", fileEntries)
-	}
+	assertListedPaths(t, splitListedPaths(t, standardOutput), encodedMovieLibraryListedPaths("https://example.com/Movies/"))
 }
 
 // TODO: Validate
-func TestWritesTheJSONToAnAbsoluteOutputPath(t *testing.T) {
+func TestWritesTheListToAnAbsoluteOutputPath(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
-	outputFile := filepath.Join(t.TempDir(), "elsewhere.json")
+	outputFile := filepath.Join(t.TempDir(), "elsewhere.txt")
 
 	runCommand(nil, moviesFolder+"\n\n"+outputFile+"\n")
 
-	if fileEntries := readFileEntries(t, outputFile); fileEntries[0].Title != "Movie Title" {
-		t.Errorf("file entries = %+v", fileEntries)
-	}
+	assertListedPaths(t, readListedPaths(t, outputFile), movieLibraryListedPaths(""))
 }
 
 // TODO: Validate
@@ -230,12 +230,12 @@ func TestReadsALastAnswerWithoutALineBreak(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
 
-	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\n\nlast.json")
+	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\n\nlast.txt")
 
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
 	}
-	readFileEntries(t, filepath.Join(moviesFolder, "last.json"))
+	readListedPaths(t, filepath.Join(moviesFolder, "last.txt"))
 }
 
 // TODO: Validate
@@ -243,7 +243,7 @@ func TestScanCommandTakesFlagsBeforeOrAfterTheFolder(t *testing.T) {
 	for _, flagsComeFirst := range []bool{true, false} {
 		moviesFolder := filepath.Join(t.TempDir(), "Movies")
 		createMovieLibrary(t, moviesFolder)
-		outputFile := filepath.Join(t.TempDir(), "out.json")
+		outputFile := filepath.Join(t.TempDir(), "out.txt")
 		flags := []string{"--prefix", "https://example.com/", "--output", outputFile}
 		arguments := append([]string{"scan"}, append(flags, moviesFolder)...)
 		if !flagsComeFirst {
@@ -255,11 +255,8 @@ func TestScanCommandTakesFlagsBeforeOrAfterTheFolder(t *testing.T) {
 		if exitCode != 0 {
 			t.Fatalf("exit code = %d\n%s", exitCode, standardError)
 		}
-		expectedFileEntries := []importer.FileEntry{movieTitleEntry("https://example.com/Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv")}
-		if fileEntries := readFileEntries(t, outputFile); !reflect.DeepEqual(fileEntries, expectedFileEntries) {
-			t.Errorf("file entries = %+v", fileEntries)
-		}
-		if !strings.Contains(standardError, "Wrote 1 files to "+outputFile) || !strings.Contains(standardError, "Left out 2 files:") {
+		assertListedPaths(t, readListedPaths(t, outputFile), encodedMovieLibraryListedPaths("https://example.com/"))
+		if !strings.Contains(standardError, "Wrote 2 files to "+outputFile) || !strings.Contains(standardError, "Left out 1 files:") {
 			t.Errorf("standard error = %q", standardError)
 		}
 	}
@@ -275,7 +272,7 @@ func TestScanCommandWritesToTheFolderByDefault(t *testing.T) {
 	if exitCode != 0 || standardOutput != "" {
 		t.Fatalf("exit code = %d, standard output = %q\n%s", exitCode, standardOutput, standardError)
 	}
-	readFileEntries(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
+	readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
 }
 
 // TODO: Validate
@@ -288,14 +285,12 @@ func TestScanCommandWritesToStandardOutput(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardError)
 	}
-	if fileEntries := decodeFileEntries(t, standardOutput); !reflect.DeepEqual(fileEntries, []importer.FileEntry{movieTitleEntry("Movie Title (2009)/Movie Title (2009).mkv")}) {
-		t.Errorf("file entries = %+v", fileEntries)
-	}
-	if !strings.Contains(standardError, "Wrote 1 files to standard output") {
+	assertListedPaths(t, splitListedPaths(t, standardOutput), movieLibraryListedPaths(""))
+	if !strings.Contains(standardError, "Wrote 2 files to standard output") {
 		t.Errorf("standard error = %q", standardError)
 	}
 	if _, statError := os.Stat(filepath.Join(moviesFolder, importer.DefaultOutputFileName)); statError == nil {
-		t.Error("a JSON file was written to the folder")
+		t.Error("a file list was written to the folder")
 	}
 }
 

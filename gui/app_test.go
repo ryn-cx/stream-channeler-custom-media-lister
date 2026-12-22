@@ -24,11 +24,11 @@ func writeTestFile(t *testing.T, filePath string, fileText string) {
 }
 
 // TODO: Validate
-func TestScanFolderWritesTheJSONAndReturnsWhatWasLeftOut(t *testing.T) {
+func TestScanFolderWritesTheListAndReturnsWhatWasLeftOut(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	writeTestFile(t, filepath.Join(moviesFolder, "Movie Title (2009)", "Movie Title (2009).mkv"), "")
 	writeTestFile(t, filepath.Join(moviesFolder, "Movie Title (2009)", "poster.jpg"), "")
-	outputFile := filepath.Join(t.TempDir(), "out.json")
+	outputFile := filepath.Join(t.TempDir(), "out.txt")
 
 	listingResult, scanError := newApp().ScanFolder(ScanRequest{
 		Folder:     moviesFolder,
@@ -47,9 +47,9 @@ func TestScanFolderWritesTheJSONAndReturnsWhatWasLeftOut(t *testing.T) {
 	if !reflect.DeepEqual(listingResult, expectedListingResult) {
 		t.Errorf("listing result = %+v, want %+v", listingResult, expectedListingResult)
 	}
-	writtenJSON, _ := os.ReadFile(outputFile)
-	if !strings.Contains(string(writtenJSON), "https://example.com/Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv") {
-		t.Errorf("written JSON = %s", writtenJSON)
+	writtenList, _ := os.ReadFile(outputFile)
+	if string(writtenList) != "https://example.com/Movie%20Title%20(2009)/Movie%20Title%20(2009).mkv\n" {
+		t.Errorf("written list = %q", writtenList)
 	}
 }
 
@@ -59,9 +59,9 @@ func TestScanFolderNeedsAFolderAndAnOutputFile(t *testing.T) {
 		scanRequest       ScanRequest
 		expectedErrorText string
 	}{
-		{ScanRequest{OutputFile: "out.json"}, "choose the folder to scan"},
-		{ScanRequest{Folder: t.TempDir()}, "choose where to write the JSON file"},
-		{ScanRequest{Folder: filepath.Join(t.TempDir(), "missing"), OutputFile: filepath.Join(t.TempDir(), "out.json")}, "is not a folder"},
+		{ScanRequest{OutputFile: "out.txt"}, "choose the folder to scan"},
+		{ScanRequest{Folder: t.TempDir()}, "choose where to write the file list"},
+		{ScanRequest{Folder: filepath.Join(t.TempDir(), "missing"), OutputFile: filepath.Join(t.TempDir(), "out.txt")}, "is not a folder"},
 	}
 	for _, testCase := range testCases {
 		_, scanError := newApp().ScanFolder(testCase.scanRequest)

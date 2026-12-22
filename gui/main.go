@@ -22,7 +22,7 @@ var pageAssets embed.FS
 func main() {
 	app := newApp()
 	runError := wails.Run(&options.App{
-		Title:            "Stream Channeler Custom Media Importer",
+		Title:            "Stream Channeler Custom Media Lister",
 		Width:            900,
 		Height:           760,
 		MinWidth:         640,

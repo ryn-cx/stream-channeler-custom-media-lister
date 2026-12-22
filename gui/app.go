@@ -38,7 +38,7 @@ type ListingResult struct {
 	SkippedFiles     []importer.SkippedFile `json:"skippedFiles"`
 }
 
-var errNoOutputFile = errors.New("choose where to write the JSON file")
+var errNoOutputFile = errors.New("choose where to write the file list")
 
 // TODO: Validate
 // newApp returns the app before its window opens.
@@ -71,10 +71,10 @@ func (app *App) SelectOutputFile(currentOutputFile string) (string, error) {
 		suggestedFileName = filepath.Base(currentOutputFile)
 	}
 	return wailsruntime.SaveFileDialog(app.windowContext, wailsruntime.SaveDialogOptions{
-		Title:            "Choose where to write the JSON file",
+		Title:            "Choose where to write the file list",
 		DefaultDirectory: existingFolderOrEmpty(filepath.Dir(currentOutputFile)),
 		DefaultFilename:  suggestedFileName,
-		Filters:          []wailsruntime.FileFilter{{DisplayName: "JSON files (*.json)", Pattern: "*.json"}},
+		Filters:          []wailsruntime.FileFilter{{DisplayName: "Text files (*.txt)", Pattern: "*.txt"}},
 	})
 }
 
@@ -139,7 +139,7 @@ func absoluteOutputFile(outputFile string) (string, error) {
 // listingResult returns what the page shows for a written listing.
 func listingResult(listing importer.Listing, outputFile string) ListingResult {
 	return ListingResult{
-		WrittenFileCount: len(listing.FileEntries),
+		WrittenFileCount: len(listing.ListedPaths),
 		OutputFile:       outputFile,
 		SkippedFiles:     listing.SkippedFiles,
 	}

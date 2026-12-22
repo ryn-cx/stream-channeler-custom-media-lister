@@ -9,7 +9,6 @@
 package importer
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +19,6 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/ryn-cx/stream-channeler-custom-media-importer/internal/filenames"
 )
 
 // LongestCustomMediaFilePath is the longest path, in characters, that Stream Channeler
@@ -30,7 +27,7 @@ const LongestCustomMediaFilePath = 1024
 
 // DefaultOutputFileName is the name of the JSON file written when no other name is
 // given.
-const DefaultOutputFileName = "custom-media.json"
+const DefaultOutputFileName = "custom-media.txt"
 
 // The characters a browser leaves as they are in a URL path, besides letters, digits,
 // and `_.-~`, so an encoded path matches a link copied from the browser, such as
@@ -41,19 +38,12 @@ var digitRunPattern = regexp.MustCompile(`\d+`)
 
 var webAddressPattern = regexp.MustCompile(`(?i)^https?://`)
 
-// TODO: Validate
-// FileEntry is one file in the JSON. Type is always written, as `movie` or `episode`.
-// Any other field that could not be read from the path is left out.
-type FileEntry struct {
-	Path     string `json:"path"`
-	Type     string `json:"type"`
-	Title    string `json:"title,omitempty"`
-	Year     int    `json:"year,omitempty"`
-	TMDBID   *int   `json:"tmdb_id,omitempty"`
-	IMDbID   string `json:"imdb_id,omitempty"`
-	Season   *int   `json:"season,omitempty"`
-	Episodes []int  `json:"episodes,omitempty"`
-	AirDate  string `json:"air_date,omitempty"`
+// VideoExtensions are the lowercase file extensions, without the dot, of the files
+// that are listed.
+var VideoExtensions = map[string]bool{
+	"3gp": true, "avi": true, "divx": true, "flv": true, "iso": true, "m2ts": true,
+	"m4v": true, "mkv": true, "mov": true, "mp4": true, "mpeg": true, "mpg": true,
+	"mts": true, "ogm": true, "ts": true, "vob": true, "webm": true, "wmv": true,
 }
 
 // TODO: Validate
@@ -66,21 +56,8 @@ type SkippedFile struct {
 // TODO: Validate
 // Listing is the JSON entries for a set of files, and the files left out.
 type Listing struct {
-	FileEntries  []FileEntry
+	ListedPaths  []string
 	SkippedFiles []SkippedFile
-}
-
-// TODO: Validate
-// add adds the entry for a parsed file to the listing, or adds the file to the
-// skipped files with why it was left out. skippedPath is the path the skipped file is
-// shown with.
-func (listing *Listing) add(parsedFile filenames.ParsedMediaFile, listedPath string, skippedPath string) {
-	fileEntry, skipReason := FileEntryOrSkipReason(parsedFile, listedPath)
-	if skipReason != "" {
-		listing.SkippedFiles = append(listing.SkippedFiles, SkippedFile{Path: skippedPath, Reason: skipReason})
-		return
-	}
-	listing.FileEntries = append(listing.FileEntries, fileEntry)
 }
 
 // TODO: Validate
@@ -224,44 +201,26 @@ func isOneOfTheFolders(folderInfo os.FileInfo, otherFolderInfos []os.FileInfo) b
 }
 
 // TODO: Validate
-// FileEntryOrSkipReason returns the JSON entry for a parsed file, or why the file is
-// left out. The reason is empty when the file has an entry.
-func FileEntryOrSkipReason(parsedFile filenames.ParsedMediaFile, listedPath string) (FileEntry, string) {
+// SkipReason returns why a file is left out of the list, or an empty string when it is
+// listed. relativeFilePath is the file's path relative to the scanned folder, and
+// listedPath is the path the list would hold.
+func SkipReason(relativeFilePath string, listedPath string) string {
+	extension := strings.TrimPrefix(path.Ext(relativeFilePath), ".")
 	switch {
-	case parsedFile.FileType == filenames.FileTypeNotVideo:
-		return FileEntry{}, "not a video file"
-	case parsedFile.FileType == filenames.FileTypeExtra:
-		return FileEntry{}, "an extra, such as a trailer"
-	case parsedFile.FileType == filenames.FileTypeNoLibraryFolder:
-		return FileEntry{}, "not inside a TV Shows or Movies folder, so the media type is not known"
+	case !VideoExtensions[strings.ToLower(extension)]:
+		return "not a video file"
+	// Each line of the list is one path, so a path with a line break would be read
+	// as two.
+	case strings.ContainsAny(listedPath, "\r\n"):
+		return "the path contains a line break"
 	// Stream Channeler counts the length in characters, not bytes.
 	case utf8.RuneCountInString(listedPath) > LongestCustomMediaFilePath:
-		return FileEntry{}, fmt.Sprintf(
+		return fmt.Sprintf(
 			"the path is longer than %d characters, which Stream Channeler does not save",
 			LongestCustomMediaFilePath,
 		)
 	}
-	if parsedFile.Title.Name == "" && parsedFile.TMDBID == nil && parsedFile.IMDbID == "" {
-		return FileEntry{}, "no show folder or title could be read from the path"
-	}
-
-	fileEntry := FileEntry{
-		Path:   listedPath,
-		Type:   string(parsedFile.FileType),
-		Title:  parsedFile.Title.Name,
-		Year:   parsedFile.Title.Year,
-		TMDBID: parsedFile.TMDBID,
-		IMDbID: parsedFile.IMDbID,
-	}
-	// Stream Channeler does not accept a season together with an air date, so a
-	// date-based episode is written with only its date.
-	if parsedFile.AirDate != nil {
-		fileEntry.AirDate = parsedFile.AirDate.String()
-	} else if parsedFile.FileType == filenames.FileTypeEpisode {
-		fileEntry.Season = parsedFile.SeasonNumber
-		fileEntry.Episodes = parsedFile.EpisodeNumbers
-	}
-	return fileEntry, ""
+	return ""
 }
 
 // TODO: Validate
@@ -293,21 +252,6 @@ func IsWebAddress(text string) bool {
 }
 
 // TODO: Validate
-// absoluteFolderNames returns the names of every folder in an absolute folder path,
-// outermost first, without the drive or volume.
-func absoluteFolderNames(absoluteFolder string) []string {
-	folderNames := []string{}
-	// The volume, such as `C:` or `\\server\share`, is not a folder name.
-	pathWithoutVolume := strings.TrimPrefix(absoluteFolder, filepath.VolumeName(absoluteFolder))
-	for _, folderName := range strings.Split(filepath.ToSlash(pathWithoutVolume), "/") {
-		if folderName != "" {
-			folderNames = append(folderNames, folderName)
-		}
-	}
-	return folderNames
-}
-
-// TODO: Validate
 // ScanFolder returns the JSON entries for every video file under the folder, and the
 // files left out with their paths relative to the folder.
 //
@@ -323,7 +267,7 @@ func absoluteFolderNames(absoluteFolder string) []string {
 // folder is a show or season folder inside it. Links in that path are not resolved, so
 // the names are the ones the user chose for the links.
 func ScanFolder(folder string, prefix string, replacedPathStart string) (Listing, error) {
-	listing := Listing{FileEntries: []FileEntry{}, SkippedFiles: []SkippedFile{}}
+	listing := Listing{ListedPaths: []string{}, SkippedFiles: []SkippedFile{}}
 
 	absoluteFolder, err := filepath.Abs(folder)
 	// Not sure when this error would actually occur.
@@ -340,47 +284,47 @@ func ScanFolder(folder string, prefix string, replacedPathStart string) (Listing
 	if listError != nil {
 		return listing, listError
 	}
-	folderNames := absoluteFolderNames(absoluteFolder)
 	isPrefixAWebAddress := IsWebAddress(prefix)
 	for _, relativeFilePath := range relativeFilePaths {
-		listedPath := folderPathAfterReplacedStart + relativeFilePath
+		pathAfterPrefix := folderPathAfterReplacedStart + relativeFilePath
 		if isPrefixAWebAddress {
-			listedPath = URLEncodePath(listedPath)
+			pathAfterPrefix = URLEncodePath(pathAfterPrefix)
 		}
-		// folderNames is copied before the file's path is added to it, so append does
-		// not write into the slice that every file uses.
-		parsedFile := filenames.ParseMediaFilePath(strings.Join(append(append([]string{}, folderNames...), relativeFilePath), "/"))
 		// The prefix is written as the user typed it, and only the path after it is
 		// encoded.
-		listing.add(parsedFile, prefix+listedPath, relativeFilePath)
+		listedPath := prefix + pathAfterPrefix
+		if skipReason := SkipReason(relativeFilePath, listedPath); skipReason != "" {
+			listing.SkippedFiles = append(listing.SkippedFiles, SkippedFile{Path: relativeFilePath, Reason: skipReason})
+			continue
+		}
+		listing.ListedPaths = append(listing.ListedPaths, listedPath)
 	}
 	return listing, nil
 }
 
 // TODO: Validate
-// WriteJSON writes the entries as the `files` list of a JSON object, which is the body
-// that Stream Channeler's custom media import reads.
-func WriteJSON(writer io.Writer, fileEntries []FileEntry) error {
-	jsonEncoder := json.NewEncoder(writer)
-	// Names such as `Movie Title With & Ampersand` keep their `&` instead of having it
-	// written as `\u0026`.
-	jsonEncoder.SetEscapeHTML(false)
-	jsonEncoder.SetIndent("", "  ")
-	return jsonEncoder.Encode(struct {
-		Files []FileEntry `json:"files"`
-	}{Files: fileEntries})
+// WriteList writes the paths one per line, which is the file that Stream Channeler's
+// custom media import reads.
+func WriteList(writer io.Writer, listedPaths []string) error {
+	for _, listedPath := range listedPaths {
+		if _, writeError := io.WriteString(writer, listedPath+"\n"); writeError != nil {
+			return writeError
+		}
+	}
+	return nil
 }
 
 // TODO: Validate
-// WriteJSONFile writes the entries to a JSON file, replacing the file if it exists.
-func WriteJSONFile(outputFile string, fileEntries []FileEntry) error {
-	// The JSON is built in memory first, so an encoding error does not leave a
+// WriteListFile writes the paths to a file, one per line, replacing the file if it
+// exists.
+func WriteListFile(outputFile string, listedPaths []string) error {
+	// The list is built in memory first, so a failed write does not leave a
 	// half-written file.
-	var jsonText strings.Builder
-	if encodeError := WriteJSON(&jsonText, fileEntries); encodeError != nil {
-		return encodeError
+	var listText strings.Builder
+	if writeError := WriteList(&listText, listedPaths); writeError != nil {
+		return writeError
 	}
-	return os.WriteFile(outputFile, []byte(jsonText.String()), 0o644)
+	return os.WriteFile(outputFile, []byte(listText.String()), 0o644)
 }
 
 // TODO: Validate
@@ -449,5 +393,5 @@ func ScanFolderToFile(folder string, prefix string, replacedPathStart string, ou
 	if scanError != nil {
 		return listing, scanError
 	}
-	return listing, WriteJSONFile(outputFile, listing.FileEntries)
+	return listing, WriteListFile(outputFile, listing.ListedPaths)
 }

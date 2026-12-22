@@ -28,12 +28,12 @@ const (
 	exitCodeInterrupted = 130
 )
 
-const usageText = `Write the JSON that Stream Channeler's custom media import reads, from the
-video files under a folder.
+const usageText = `List the video files under a folder, one path per line, in the file that
+Stream Channeler's custom media import reads.
 
 Usage:
   stream-channeler-custom-media-importer
-      Ask which folder to scan, and where to write the JSON.
+      Ask which folder to scan, and where to write the file list.
 
   stream-channeler-custom-media-importer scan [options] FOLDER
       List the video files under FOLDER.
@@ -45,7 +45,7 @@ Usage:
       --replace TEXT  The start of each file's absolute path that the prefix
                       replaces, such as /mnt/media/. Without it, the prefix is
                       put in front of each path relative to FOLDER.
-      --output FILE   Where to write the JSON. Defaults to custom-media.json in
+      --output FILE   Where to write the file list. Defaults to custom-media.txt in
                       FOLDER. Use - to write it to standard output.
 
   stream-channeler-custom-media-importer --version
@@ -125,7 +125,7 @@ func runScan(arguments []string, standardOutput io.Writer, standardError io.Writ
 			fmt.Fprintln(standardError, scanError)
 			return exitCodeFailure
 		}
-		if writeError := importer.WriteJSON(standardOutput, listing.FileEntries); writeError != nil {
+		if writeError := importer.WriteList(standardOutput, listing.ListedPaths); writeError != nil {
 			fmt.Fprintln(standardError, writeError)
 			return exitCodeFailure
 		}
@@ -157,7 +157,7 @@ func absolutePath(path string) string {
 // writeSummary writes how many files were written and where, the files left out with
 // why, and a warning when there are more files than one import links.
 func writeSummary(writer io.Writer, listing importer.Listing, outputDescription string) {
-	fmt.Fprintf(writer, "Wrote %d files to %s\n", len(listing.FileEntries), outputDescription)
+	fmt.Fprintf(writer, "Wrote %d files to %s\n", len(listing.ListedPaths), outputDescription)
 	if len(listing.SkippedFiles) > 0 {
 		fmt.Fprintf(writer, "Left out %d files:\n", len(listing.SkippedFiles))
 		for _, skippedFile := range listing.SkippedFiles {
@@ -217,7 +217,7 @@ func RunInteractive(standardInput io.Reader, standardOutput io.Writer) int {
 // runInteractiveQuestions asks the questions and writes the JSON. It returns an error
 // when a question cannot be answered.
 func runInteractiveQuestions(asker questionAsker, writer io.Writer) (int, error) {
-	fmt.Fprintln(writer, "Stream Channeler custom media importer")
+	fmt.Fprintln(writer, "Stream Channeler custom media lister")
 	fmt.Fprintln(writer)
 	currentFolder, _ := os.Getwd()
 	folder, askError := asker.ask("Folder to scan", currentFolder)
@@ -255,7 +255,7 @@ func runInteractiveScan(asker questionAsker, writer io.Writer, folder string) (i
 	}
 
 	fmt.Fprintln(writer)
-	outputFile, askError := asker.ask("Output JSON file", importer.DefaultOutputFileName)
+	outputFile, askError := asker.ask("Output file", importer.DefaultOutputFileName)
 	if askError != nil {
 		return exitCodeFailure, askError
 	}
