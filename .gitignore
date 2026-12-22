@@ -1,0 +1,12 @@
+# TODO: Validate
+# Release builds made by GoReleaser.
+dist/
+
+# Window app builds, and the JavaScript bindings Wails makes on every build. The page
+# calls the Go methods through window.go, so it does not use the bindings.
+gui/build/bin/
+gui/frontend/wailsjs/
+
+# Test files.
+*.test
+*.out

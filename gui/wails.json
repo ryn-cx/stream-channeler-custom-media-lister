@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Stream Channeler Custom Media Importer",
+  "outputfilename": "stream-channeler-custom-media-importer-gui",
+  "frontend:dir": "./frontend",
+  "frontend:install": "",
+  "frontend:build": "",
+  "wailsjsdir": "./frontend",
+  "author": {
+    "name": "ryn-cx"
+  },
+  "info": {
+    "productName": "Stream Channeler Custom Media Importer",
+    "comments": "Writes the JSON that Stream Channeler's custom media import reads."
+  }
+}
