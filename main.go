@@ -21,7 +21,7 @@ func main() {
 		os.Exit(130)
 	}()
 
-	exitCode := cli.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	exitCode := cli.Run(os.Args[1:], os.Stdout, os.Stderr)
 	if len(os.Args) == 1 {
 		waitBeforeClosingOwnWindow(os.Stdin, os.Stdout)
 	}

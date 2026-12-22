@@ -5,7 +5,7 @@
 
 ```bash
 go test ./...
-go run . scan "/path/to/TV Shows" --output -
+go run . "/path/to/TV Shows" --output -
 go build .
 ```
 

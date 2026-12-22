@@ -49,11 +49,11 @@ func splitListedPaths(t *testing.T, listText string) []string {
 }
 
 // TODO: Validate
-// runCommand runs the command line with the arguments and standard input, and returns
-// its exit code, standard output, and standard error.
-func runCommand(arguments []string, standardInputText string) (int, string, string) {
+// runCommand runs the command line with the arguments, and returns its exit code,
+// standard output, and standard error.
+func runCommand(arguments ...string) (int, string, string) {
 	var standardOutput, standardError strings.Builder
-	exitCode := Run(arguments, strings.NewReader(standardInputText), &standardOutput, &standardError)
+	exitCode := Run(arguments, &standardOutput, &standardError)
 	return exitCode, standardOutput.String(), standardError.String()
 }
 
@@ -85,50 +85,40 @@ func assertListedPaths(t *testing.T, listedPaths []string, expectedListedPaths [
 }
 
 // TODO: Validate
-func TestAsksTheQuestionsAndUsesTheDefaultAnswers(t *testing.T) {
+func TestWritesTheListToTheFolderByDefault(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
-	t.Chdir(moviesFolder)
-	currentFolder, _ := os.Getwd()
 
-	exitCode, standardOutput, _ := runCommand(nil, "\n\n\n")
+	exitCode, standardOutput, standardError := runCommand(moviesFolder)
 
-	if exitCode != 0 {
-		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
+	if exitCode != 0 || standardOutput != "" {
+		t.Fatalf("exit code = %d, standard output = %q\n%s", exitCode, standardOutput, standardError)
 	}
-	for _, expectedPrompt := range []string{
-		"Folder to scan [" + currentFolder + "]: ",
-		"Prefix (leave empty for none): ",
-		"Output file [custom-media.txt]: ",
-	} {
-		if !strings.Contains(standardOutput, expectedPrompt) {
-			t.Errorf("the output does not ask %q:\n%s", expectedPrompt, standardOutput)
-		}
-	}
-	outputFile := filepath.Join(currentFolder, importer.DefaultOutputFileName)
+	outputFile := filepath.Join(moviesFolder, importer.DefaultOutputFileName)
 	assertListedPaths(t, readListedPaths(t, outputFile), movieLibraryListedPaths(""))
 	for _, expectedLine := range []string{
 		"Wrote 2 files to " + outputFile,
 		"Left out 1 files:",
 		"  Movie Title (2009)/Movie Title (2009).en.srt: not a video file",
 	} {
-		if !strings.Contains(standardOutput, expectedLine+"\n") {
-			t.Errorf("the output does not have %q:\n%s", expectedLine, standardOutput)
+		if !strings.Contains(standardError, expectedLine+"\n") {
+			t.Errorf("standard error does not have %q:\n%s", expectedLine, standardError)
 		}
 	}
 }
 
 // TODO: Validate
-func TestUsesTypedAnswersAndURLEncodesAfterAWebAddressPrefix(t *testing.T) {
+func TestURLEncodesAfterAWebAddressPrefix(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
 
-	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\nhttps://example.com/Movies/\n\nlist.txt\n")
+	exitCode, _, standardError := runCommand("--prefix", "https://example.com/Movies/", moviesFolder)
 
 	if exitCode != 0 {
-		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
+		t.Fatalf("exit code = %d\n%s", exitCode, standardError)
 	}
-	assertListedPaths(t, readListedPaths(t, filepath.Join(moviesFolder, "list.txt")), encodedMovieLibraryListedPaths("https://example.com/Movies/"))
+	listedPaths := readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
+	assertListedPaths(t, listedPaths, encodedMovieLibraryListedPaths("https://example.com/Movies/"))
 }
 
 // TODO: Validate
@@ -137,7 +127,7 @@ func TestDoesNotURLEncodeAfterALocalPrefix(t *testing.T) {
 		moviesFolder := filepath.Join(t.TempDir(), "Movies")
 		createMovieLibrary(t, moviesFolder)
 
-		runCommand(nil, moviesFolder+"\n"+localPrefix+"\n\n\n")
+		runCommand("--prefix", localPrefix, moviesFolder)
 
 		listedPaths := readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
 		assertListedPaths(t, listedPaths, movieLibraryListedPaths(localPrefix))
@@ -145,142 +135,90 @@ func TestDoesNotURLEncodeAfterALocalPrefix(t *testing.T) {
 }
 
 // TODO: Validate
-// TestAsksForTheTextThePrefixReplacesOnlyAfterAPrefix checks that the question is
-// asked when a prefix is typed, and that its answer is replaced by the prefix.
-func TestAsksForTheTextThePrefixReplacesOnlyAfterAPrefix(t *testing.T) {
-	mediaFolder := filepath.Join(t.TempDir(), "media")
-	moviesFolder := filepath.Join(mediaFolder, "Movies")
-	createMovieLibrary(t, moviesFolder)
-	replacedPathStart := filepath.ToSlash(mediaFolder) + "/"
-
-	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\n/srv/\n"+replacedPathStart+"\n\n")
-
-	if exitCode != 0 {
-		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
+// TestReplacesThePathStartWithThePrefixOrRemovesIt checks that --replace replaces the
+// start of each absolute path with the prefix, and removes it when there is no prefix.
+func TestReplacesThePathStartWithThePrefixOrRemovesIt(t *testing.T) {
+	testCases := []struct {
+		prefix              string
+		expectedListedPaths func(string) []string
+		expectedPathsPrefix string
+	}{
+		{"https://example.com/", encodedMovieLibraryListedPaths, "https://example.com/Movies/"},
+		{"/srv/", movieLibraryListedPaths, "/srv/Movies/"},
+		{"", movieLibraryListedPaths, "Movies/"},
 	}
-	listedPaths := readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
-	assertListedPaths(t, listedPaths, movieLibraryListedPaths("/srv/Movies/"))
-	if _, noPrefixOutput, _ := runCommand(nil, moviesFolder+"\n\n\n"); strings.Contains(noPrefixOutput, "Text the prefix replaces") {
-		t.Errorf("it asked for the text the prefix replaces without a prefix:\n%s", noPrefixOutput)
-	}
-}
+	for _, testCase := range testCases {
+		mediaFolder := filepath.Join(t.TempDir(), "media")
+		moviesFolder := filepath.Join(mediaFolder, "Movies")
+		createMovieLibrary(t, moviesFolder)
 
-// TODO: Validate
-func TestScanCommandReplacesThePathStartWithThePrefix(t *testing.T) {
-	mediaFolder := filepath.Join(t.TempDir(), "media")
-	moviesFolder := filepath.Join(mediaFolder, "Movies")
-	createMovieLibrary(t, moviesFolder)
+		exitCode, standardOutput, standardError := runCommand(
+			"--prefix", testCase.prefix, "--replace", filepath.ToSlash(mediaFolder)+"/", "--output", "-", moviesFolder,
+		)
 
-	exitCode, standardOutput, standardError := runCommand(
-		[]string{"scan", "--prefix", "https://example.com/", "--replace", filepath.ToSlash(mediaFolder) + "/", "--output", "-", moviesFolder},
-		"",
-	)
-
-	if exitCode != 0 {
-		t.Fatalf("exit code = %d\n%s", exitCode, standardError)
-	}
-	assertListedPaths(t, splitListedPaths(t, standardOutput), encodedMovieLibraryListedPaths("https://example.com/Movies/"))
-}
-
-// TODO: Validate
-func TestWritesTheListToAnAbsoluteOutputPath(t *testing.T) {
-	moviesFolder := filepath.Join(t.TempDir(), "Movies")
-	createMovieLibrary(t, moviesFolder)
-	outputFile := filepath.Join(t.TempDir(), "elsewhere.txt")
-
-	runCommand(nil, moviesFolder+"\n\n"+outputFile+"\n")
-
-	assertListedPaths(t, readListedPaths(t, outputFile), movieLibraryListedPaths(""))
-}
-
-// TODO: Validate
-func TestStopsWhenTheFolderDoesNotExistOrIsAFile(t *testing.T) {
-	missingFolder := filepath.Join(t.TempDir(), "missing")
-	textFile := filepath.Join(t.TempDir(), "paths.txt")
-	if writeError := os.WriteFile(textFile, []byte("/Movies/Movie Title (2009).mkv\n"), 0o644); writeError != nil {
-		t.Fatal(writeError)
-	}
-
-	for _, notAFolder := range []string{missingFolder, textFile} {
-		exitCode, standardOutput, _ := runCommand(nil, notAFolder+"\n")
-
-		if exitCode != 1 {
-			t.Errorf("%q: exit code = %d, want 1", notAFolder, exitCode)
+		if exitCode != 0 {
+			t.Fatalf("%q: exit code = %d\n%s", testCase.prefix, exitCode, standardError)
 		}
-		if !strings.Contains(standardOutput, notAFolder+" is not a folder.") {
-			t.Errorf("%q: output = %q", notAFolder, standardOutput)
-		}
-		if strings.Contains(standardOutput, "Prefix") {
-			t.Errorf("%q: it asked more questions:\n%s", notAFolder, standardOutput)
-		}
+		assertListedPaths(t, splitListedPaths(t, standardOutput), testCase.expectedListedPaths(testCase.expectedPathsPrefix))
 	}
 }
 
 // TODO: Validate
-func TestExitsQuietlyWhenTheInputEnds(t *testing.T) {
-	for _, standardInputText := range []string{"", "/\n"} {
-		if exitCode, _, _ := runCommand(nil, standardInputText); exitCode != 130 {
-			t.Errorf("%q: exit code = %d, want 130", standardInputText, exitCode)
-		}
-	}
-}
-
-// TODO: Validate
-func TestReadsALastAnswerWithoutALineBreak(t *testing.T) {
+func TestFailsWhenTheFolderDoesNotStartWithTheReplacedText(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
 
-	exitCode, standardOutput, _ := runCommand(nil, moviesFolder+"\n\nlast.txt")
+	exitCode, _, standardError := runCommand("--replace", "/somewhere/else/", moviesFolder)
 
-	if exitCode != 0 {
-		t.Fatalf("exit code = %d\n%s", exitCode, standardOutput)
+	if exitCode != 1 || !strings.Contains(standardError, "does not start with") {
+		t.Errorf("exit code = %d, standard error = %q", exitCode, standardError)
 	}
-	readListedPaths(t, filepath.Join(moviesFolder, "last.txt"))
 }
 
 // TODO: Validate
-func TestScanCommandTakesFlagsBeforeOrAfterTheFolder(t *testing.T) {
-	for _, flagsComeFirst := range []bool{true, false} {
+func TestWritesTheListToARelativeOrAbsoluteOutputPath(t *testing.T) {
+	moviesFolder := filepath.Join(t.TempDir(), "Movies")
+	createMovieLibrary(t, moviesFolder)
+	absoluteOutputFile := filepath.Join(t.TempDir(), "elsewhere.txt")
+
+	for outputFile, expectedOutputFilePath := range map[string]string{
+		"list.txt":         filepath.Join(moviesFolder, "list.txt"),
+		absoluteOutputFile: absoluteOutputFile,
+	} {
+		if exitCode, _, standardError := runCommand("--output", outputFile, moviesFolder); exitCode != 0 {
+			t.Fatalf("%q: exit code = %d\n%s", outputFile, exitCode, standardError)
+		}
+		assertListedPaths(t, readListedPaths(t, expectedOutputFilePath), movieLibraryListedPaths(""))
+	}
+}
+
+// TODO: Validate
+func TestTakesTheOptionsBeforeOrAfterTheFolder(t *testing.T) {
+	for _, optionsComeFirst := range []bool{true, false} {
 		moviesFolder := filepath.Join(t.TempDir(), "Movies")
 		createMovieLibrary(t, moviesFolder)
 		outputFile := filepath.Join(t.TempDir(), "out.txt")
-		flags := []string{"--prefix", "https://example.com/", "--output", outputFile}
-		arguments := append([]string{"scan"}, append(flags, moviesFolder)...)
-		if !flagsComeFirst {
-			arguments = append([]string{"scan", moviesFolder}, flags...)
+		options := []string{"--prefix", "https://example.com/", "--output", outputFile}
+		arguments := append(options, moviesFolder)
+		if !optionsComeFirst {
+			arguments = append([]string{moviesFolder}, options...)
 		}
 
-		exitCode, _, standardError := runCommand(arguments, "")
+		exitCode, _, standardError := runCommand(arguments...)
 
 		if exitCode != 0 {
 			t.Fatalf("exit code = %d\n%s", exitCode, standardError)
 		}
 		assertListedPaths(t, readListedPaths(t, outputFile), encodedMovieLibraryListedPaths("https://example.com/"))
-		if !strings.Contains(standardError, "Wrote 2 files to "+outputFile) || !strings.Contains(standardError, "Left out 1 files:") {
-			t.Errorf("standard error = %q", standardError)
-		}
 	}
 }
 
 // TODO: Validate
-func TestScanCommandWritesToTheFolderByDefault(t *testing.T) {
+func TestWritesToStandardOutput(t *testing.T) {
 	moviesFolder := filepath.Join(t.TempDir(), "Movies")
 	createMovieLibrary(t, moviesFolder)
 
-	exitCode, standardOutput, standardError := runCommand([]string{"scan", moviesFolder}, "")
-
-	if exitCode != 0 || standardOutput != "" {
-		t.Fatalf("exit code = %d, standard output = %q\n%s", exitCode, standardOutput, standardError)
-	}
-	readListedPaths(t, filepath.Join(moviesFolder, importer.DefaultOutputFileName))
-}
-
-// TODO: Validate
-func TestScanCommandWritesToStandardOutput(t *testing.T) {
-	moviesFolder := filepath.Join(t.TempDir(), "Movies")
-	createMovieLibrary(t, moviesFolder)
-
-	exitCode, standardOutput, standardError := runCommand([]string{"scan", "--output", "-", moviesFolder}, "")
+	exitCode, standardOutput, standardError := runCommand("--output", "-", moviesFolder)
 
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d\n%s", exitCode, standardError)
@@ -295,11 +233,18 @@ func TestScanCommandWritesToStandardOutput(t *testing.T) {
 }
 
 // TODO: Validate
-func TestScanCommandFailsOnAFolderThatDoesNotExist(t *testing.T) {
-	exitCode, _, standardError := runCommand([]string{"scan", filepath.Join(t.TempDir(), "missing")}, "")
+func TestFailsOnAFolderThatDoesNotExistOrIsAFile(t *testing.T) {
+	textFile := filepath.Join(t.TempDir(), "paths.txt")
+	if writeError := os.WriteFile(textFile, []byte("/Movies/Movie Title (2009).mkv\n"), 0o644); writeError != nil {
+		t.Fatal(writeError)
+	}
 
-	if exitCode != 1 || !strings.Contains(standardError, "is not a folder") {
-		t.Errorf("exit code = %d, standard error = %q", exitCode, standardError)
+	for _, notAFolder := range []string{filepath.Join(t.TempDir(), "missing"), textFile} {
+		exitCode, _, standardError := runCommand(notAFolder)
+
+		if exitCode != 1 || !strings.Contains(standardError, "is not a folder") {
+			t.Errorf("%q: exit code = %d, standard error = %q", notAFolder, exitCode, standardError)
+		}
 	}
 }
 
@@ -307,19 +252,17 @@ func TestScanCommandFailsOnAFolderThatDoesNotExist(t *testing.T) {
 func TestRejectsWrongArguments(t *testing.T) {
 	testCases := []struct {
 		arguments         []string
-		expectedExitCode  int
 		expectedErrorText string
 	}{
-		{[]string{"unknown"}, 2, `Unknown command "unknown".`},
-		{[]string{"scan"}, 2, "scan needs one folder."},
-		{[]string{"scan", "a", "b"}, 2, "scan needs one folder."},
-		{[]string{"scan", "--unknown", "a"}, 2, "flag provided but not defined: -unknown"},
-		{[]string{"list", "a"}, 2, `Unknown command "list".`},
+		{[]string{}, "Give one folder to scan."},
+		{[]string{"a", "b"}, "Give one folder to scan."},
+		{[]string{"--unknown", "a"}, "flag provided but not defined: -unknown"},
+		{[]string{"--prefix"}, "flag needs an argument: -prefix"},
 	}
 	for _, testCase := range testCases {
-		exitCode, _, standardError := runCommand(testCase.arguments, "")
+		exitCode, _, standardError := runCommand(testCase.arguments...)
 
-		if exitCode != testCase.expectedExitCode || !strings.Contains(standardError, testCase.expectedErrorText) {
+		if exitCode != 2 || !strings.Contains(standardError, testCase.expectedErrorText) || !strings.Contains(standardError, "Usage:") {
 			t.Errorf("%q: exit code = %d, standard error = %q", testCase.arguments, exitCode, standardError)
 		}
 	}
@@ -327,10 +270,10 @@ func TestRejectsWrongArguments(t *testing.T) {
 
 // TODO: Validate
 func TestShowsTheVersionAndTheUsage(t *testing.T) {
-	if exitCode, standardOutput, _ := runCommand([]string{"--version"}, ""); exitCode != 0 || standardOutput != Version+"\n" {
+	if exitCode, standardOutput, _ := runCommand("--version"); exitCode != 0 || standardOutput != Version+"\n" {
 		t.Errorf("--version: exit code = %d, output = %q", exitCode, standardOutput)
 	}
-	if exitCode, standardOutput, _ := runCommand([]string{"--help"}, ""); exitCode != 0 || !strings.Contains(standardOutput, "Usage:") {
+	if exitCode, standardOutput, _ := runCommand("--help"); exitCode != 0 || !strings.Contains(standardOutput, "Usage:") {
 		t.Errorf("--help: exit code = %d, output = %q", exitCode, standardOutput)
 	}
 }

@@ -19,7 +19,7 @@ such as `Movie.Title.2009.1080p.BluRay.x264-GROUP.mkv`, and fansub names such as
 ## Install
 
 The importer comes in two forms: **the app**, a window where you pick a folder, and **the command line program**, which
-asks a few questions when it is opened or runs from scripts with the `scan` command.
+takes the folder and options as arguments.
 
 1. Download the app for your computer from the latest release:
    - **Windows**: [stream-channeler-custom-media-importer-gui_windows_amd64.zip](https://github.com/ryn-cx/stream-channeler-custom-media-importer/releases/latest/download/stream-channeler-custom-media-importer-gui_windows_amd64.zip)
@@ -51,24 +51,22 @@ With Go 1.24 or newer, the command line program can also be installed with
 
 ### Command line program
 
-Opened without a command, such as by double-clicking it, the command line program asks:
+The command line program takes the folder to scan and these options, before or after the folder:
 
-- **Folder to scan**: defaults to the current folder.
-- **Prefix**: defaults to none.
-- **Text the prefix replaces**: only asked when a prefix is given, and defaults to none.
-- **Output file**: defaults to `custom-media.txt` in the folder.
+- `--prefix TEXT`: added to the start of every path. Defaults to none.
+- `--replace TEXT`: the start of each file's absolute path that the prefix replaces. With no prefix, this text is
+  removed from the start of each path. Defaults to none.
+- `--output FILE`: where to write the file list. Defaults to `custom-media.txt` in the folder, and `-` writes it to
+  standard output.
 
-Answers typed at the prompts are not saved in your shell history, so a password in the prefix stays out of it.
-
-For scripts, use the `scan` command. The file list goes to `custom-media.txt` in the folder unless `--output` says
-otherwise, and `--output -` writes it to standard output. The files that were left out, and why, are written to standard
-error. Run `stream-channeler-custom-media-importer --help` for every option.
+The files that were left out, and why, are written to standard error. Run
+`stream-channeler-custom-media-importer --help` for the usage.
 
 ```bash
-stream-channeler-custom-media-importer scan "/downloads/rtorrent/TV Shows" \
+stream-channeler-custom-media-importer "/downloads/rtorrent/TV Shows" \
   --prefix "https://example.com/downloads/rtorrent/TV Shows/"
 
-stream-channeler-custom-media-importer scan "/downloads/rtorrent/TV Shows" \
+stream-channeler-custom-media-importer "/downloads/rtorrent/TV Shows" \
   --prefix "https://example.com/" --replace "/downloads/"
 ```
 
@@ -93,6 +91,9 @@ as
 ```
 https://example.com/rtorrent/TV%20Shows/Show%20Title/Season%2001/Show%20Title%20-%20s01e01.mkv
 ```
+
+With replaced text and no prefix, the replaced text is removed, so the same file is written as
+`rtorrent/TV Shows/Show Title/Season 01/Show Title - s01e01.mkv`.
 
 ## Naming
 
