@@ -1,0 +1,85 @@
+# TODO: Validate
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  command-line:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The Go cache is turned off for releases, so a cache written by another
+      # workflow cannot change what is built.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The window app is built on each platform, because it links against that
+  # platform's web view. It is added to the release the command-line job makes.
+  window-app:
+    needs: command-line
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows/amd64
+            asset: stream-channeler-custom-media-importer-gui_windows_amd64.zip
+          - os: macos-latest
+            platform: darwin/universal
+            asset: stream-channeler-custom-media-importer-gui_macos_universal.zip
+          # Ubuntu 22.04 is used so that the app runs on distributions with an older
+          # glibc.
+          - os: ubuntu-22.04
+            platform: linux/amd64
+            asset: stream-channeler-custom-media-importer-gui_linux_amd64.tar.gz
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the Linux libraries the window app needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.2
+      - name: Build the window app
+        working-directory: gui
+        run: wails build -clean -platform ${{ matrix.platform }}
+      - name: Package the window app
+        working-directory: gui/build/bin
+        run: |
+          case "${{ runner.os }}" in
+            Windows) 7z a "$GITHUB_WORKSPACE/${{ matrix.asset }}" ./*.exe ;;
+            macOS) ditto -c -k --keepParent ./*.app "$GITHUB_WORKSPACE/${{ matrix.asset }}" ;;
+            Linux) tar -czf "$GITHUB_WORKSPACE/${{ matrix.asset }}" ./* ;;
+          esac
+      - name: Add the window app to the release
+        run: gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

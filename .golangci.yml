@@ -1,0 +1,12 @@
+# TODO: Validate
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      # Messages are written to standard output and standard error. When writing one
+      # fails, there is nowhere left to report the failure.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln

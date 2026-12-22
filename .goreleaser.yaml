@@ -1,0 +1,35 @@
+# TODO: Validate
+# Builds the command line program for every platform from one machine. The window app
+# needs each platform's web view, so release.yml builds it on each platform instead.
+version: 2
+
+project_name: stream-channeler-custom-media-importer
+
+builds:
+  - id: command-line
+    main: .
+    binary: stream-channeler-custom-media-importer
+    env:
+      - CGO_ENABLED=0
+    goos: [windows, darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/ryn-cx/stream-channeler-custom-media-importer/cli.Version={{ .Version }}
+
+archives:
+  - id: command-line
+    ids: [command-line]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
